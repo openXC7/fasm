@@ -422,8 +422,15 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                         it++;
                 }
 
+                /// Num holds 32 bits, but a decimal value can take up to
+                /// 64. Like hex, octal and binary values, write it as
+                /// 32-bit words, most significant first, so the upper half
+                /// isn't dropped. Values that fit in 32 bits stay one word.
                 std::ostringstream data;
-                data << Num(integer);
+                if (integer >> Num::kWidth) {
+                        data << Num(integer >> Num::kWidth);
+                }
+                data << Num(integer & std::numeric_limits<uint32_t>::max());
                 return withHeader(TAG('d', decimal), data.str());
         }
 

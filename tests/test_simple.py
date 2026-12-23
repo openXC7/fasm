@@ -124,6 +124,18 @@ class TestFasm(unittest.TestCase):
             parser.parse_fasm_string('A.B[4294967295]')[0].set_feature.start,
             4294967295)
 
+    def test_64_bit_decimal(self):
+        # A decimal value wider than 32 bits keeps its upper half.
+        for name, parser in parsers.items():
+            for s, value in (("A.B[63:0] = 64'd4294967297", 4294967297),
+                             ("A.B[63:0] = 64'd18446744073709551615",
+                              18446744073709551615),
+                             ("A.B[63:0] = 64'd4294967295", 4294967295)):
+                with self.subTest(name, parser=name, fasm=s):
+                    result = list(parser.parse_fasm_string(s))
+                    self.assertEqual(result[0].set_feature.value, value)
+                    check_round_trip(self, parser, result)
+
     @unittest.skipUnless('antlr' in parsers, 'needs the ANTLR parser')
     def test_antlr_invalid_utf8(self):
         parser = parsers['antlr']
