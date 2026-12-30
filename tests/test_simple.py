@@ -136,6 +136,21 @@ class TestFasm(unittest.TestCase):
                     self.assertEqual(result[0].set_feature.value, value)
                     check_round_trip(self, parser, result)
 
+    def test_space_after_base(self):
+        # Spaces or tabs between the base and the digits are allowed.
+        cases = [
+            ("A.B[63:0] = 64'h 2a", 42),
+            ("A.B[7:0] = 8'h\t2a", 42),
+            ("A.B[7:0] = 8'b 101", 5),
+            ("A.B[7:0] = 8'd 42", 42),
+            ("A.B[7:0] = 8'o  17", 15),
+        ]
+        for name, parser in parsers.items():
+            for s, value in cases:
+                with self.subTest(name, parser=name, fasm=s):
+                    result = list(parser.parse_fasm_string(s))
+                    self.assertEqual(result[0].set_feature.value, value)
+
     @unittest.skipUnless('antlr' in parsers, 'needs the ANTLR parser')
     def test_antlr_invalid_utf8(self):
         parser = parsers['antlr']

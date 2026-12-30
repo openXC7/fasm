@@ -171,6 +171,17 @@ int count_without(std::string::iterator start,
         return count;
 }
 
+/// Skips the base ('h, 'b, 'd or 'o) at the start of a Verilog number and
+/// any spaces or tabs after it, which the lexer allows, e.g. 64'h 2a.
+std::string::iterator skip_base(std::string::iterator it,
+                                std::string::iterator end) {
+        it += 2;
+        while (it != end && (*it == ' ' || *it == '\t')) {
+                it++;
+        }
+        return it;
+}
+
 /// Calculates the number of leading pad bits are needed
 /// so that the rightmost bit will be the LSB of a Num.
 /// e.g. This would be 31 for 33'b0.
@@ -341,7 +352,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->HEXADECIMAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'h
+                it = skip_base(it, value.end());
 
                 /// Build up Nums 4 bits at a time, skipping '_'.
                 int bits = lead_bits(count_without(it, value.end(), '_') * 4);
@@ -369,7 +380,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->BINARY_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'b
+                it = skip_base(it, value.end());
 
                 /// Build up Nums a bit at a time, skipping '_'.
                 int bits = lead_bits(count_without(it, value.end(), '_'));
@@ -397,7 +408,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 long long unsigned integer = 0;
                 std::string value = context->DECIMAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'd
+                it = skip_base(it, value.end());
 
                 /// Build up a Num, skipping '_'.
                 while (it != value.end()) {
@@ -441,7 +452,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->OCTAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'b
+                it = skip_base(it, value.end());
 
                 /// Build up a Num 3 bits at a time.
                 /// Note that since the word size is not evenly divisible by 3,
