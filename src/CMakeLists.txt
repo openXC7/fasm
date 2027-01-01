@@ -52,6 +52,15 @@ else()
   endif()
 endif()
 
+# let CMake 4 configure the runtime, when it is built here
+if(TARGET antlr4_runtime)
+  ExternalProject_Add_Step(antlr4_runtime policies
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/antlr4_policies.cmake
+    WORKING_DIRECTORY ${ANTLR4_ROOT}/runtime/Cpp
+    DEPENDEES patch
+    DEPENDERS configure)
+endif()
+
 # add antrl4cpp artifacts to project environment
 include_directories(${ANTLR4_INCLUDE_DIRS})
 

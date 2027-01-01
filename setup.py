@@ -187,6 +187,10 @@ class AntlrCMakeBuild(build_ext):
                     os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") is None):
                 build_args += ['--', '-j']
 
+            # The ANTLR runtime and its utf8cpp ask for a CMake older than 3.5,
+            # which CMake 4 refuses. Older versions ignore this variable.
+            os.environ.setdefault('CMAKE_POLICY_VERSION_MINIMUM', '3.5')
+
             env = os.environ.copy()
             env['CXXFLAGS'] = '{} -DVERSION_INFO=\\"{}\\"'.format(
                 env.get('CXXFLAGS', ''), self.distribution.get_version())
