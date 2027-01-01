@@ -1,0 +1,38 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake default-jre-headless uuid-dev
+      # The build runs the C++ tests. If it fails, setup.py still installs the
+      # package, without the ANTLR parser; test_implementations fails then.
+      # Without CMAKE_BUILD_PARALLEL_LEVEL, setup.py runs "make -j" with no limit.
+      # More than 1 is not safe: two targets generate the parser at once.
+      - name: Build and run the C++ tests
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 1
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -v . pytest
+      # Outside the checkout: there, "import fasm" finds the sources, which
+      # have no compiled ANTLR parser.
+      - name: Run the Python tests
+        run: |
+          cp -r tests examples "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          venv/bin/python -m pytest -v tests

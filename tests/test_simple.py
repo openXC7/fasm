@@ -20,6 +20,7 @@
 import os
 import os.path
 import importlib
+import tempfile
 
 import unittest
 import fasm
@@ -95,6 +96,69 @@ class TestFasm(unittest.TestCase):
             with self.subTest(name, parser=name):
                 result = list(parser.parse_fasm_filename(example('many.fasm')))
                 check_round_trip(self, parser, result)
+
+    def test_value_does_not_fit(self):
+        for name, parser in parsers.items():
+            for s in ("A.B[3:0] = 4'd99", "A.B[3:0] = 99", "A.B[0:63] = 1",
+                      "A.B = 2"):
+                with self.subTest(name, parser=name, fasm=s):
+                    with self.assertRaises(AssertionError):
+                        list(parser.parse_fasm_string(s))
+
+    def test_non_ascii_comment(self):
+        for name, parser in parsers.items():
+            with self.subTest(name, parser=name):
+                result = list(parser.parse_fasm_string('A.B # caf\u00e9'))
+                self.assertEqual(result[0].comment, ' caf\u00e9')
+
+    @unittest.skipUnless('antlr' in parsers, 'needs the ANTLR parser')
+    def test_antlr_errors(self):
+        parser = parsers['antlr']
+        for s in ('A.B[4294967296]', 'A.B[99999999999999999999]',
+                  "A.B = 4294967296'd1"):
+            with self.subTest(fasm=s):
+                with self.assertRaisesRegex(Exception, 'Parse error.*32 bits'):
+                    parser.parse_fasm_string(s)
+        # The largest address still works.
+        self.assertEqual(
+            parser.parse_fasm_string('A.B[4294967295]')[0].set_feature.start,
+            4294967295)
+
+    def test_64_bit_decimal(self):
+        # A decimal value wider than 32 bits keeps its upper half.
+        for name, parser in parsers.items():
+            for s, value in (("A.B[63:0] = 64'd4294967297", 4294967297),
+                             ("A.B[63:0] = 64'd18446744073709551615",
+                              18446744073709551615),
+                             ("A.B[63:0] = 64'd4294967295", 4294967295)):
+                with self.subTest(name, parser=name, fasm=s):
+                    result = list(parser.parse_fasm_string(s))
+                    self.assertEqual(result[0].set_feature.value, value)
+                    check_round_trip(self, parser, result)
+
+    def test_space_after_base(self):
+        # Spaces or tabs between the base and the digits are allowed.
+        cases = [
+            ("A.B[63:0] = 64'h 2a", 42),
+            ("A.B[7:0] = 8'h\t2a", 42),
+            ("A.B[7:0] = 8'b 101", 5),
+            ("A.B[7:0] = 8'd 42", 42),
+            ("A.B[7:0] = 8'o  17", 15),
+        ]
+        for name, parser in parsers.items():
+            for s, value in cases:
+                with self.subTest(name, parser=name, fasm=s):
+                    result = list(parser.parse_fasm_string(s))
+                    self.assertEqual(result[0].set_feature.value, value)
+
+    @unittest.skipUnless('antlr' in parsers, 'needs the ANTLR parser')
+    def test_antlr_invalid_utf8(self):
+        parser = parsers['antlr']
+        with tempfile.NamedTemporaryFile(suffix='.fasm') as f:
+            f.write(b'# caf\xe9\nA.B\n')
+            f.flush()
+            with self.assertRaisesRegex(Exception, 'not valid UTF-8'):
+                parser.parse_fasm_filename(f.name)
 
     def test_implementations(self):
         self.assertTrue('antlr' in fasm.parser.available)

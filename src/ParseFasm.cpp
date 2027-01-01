@@ -19,6 +19,10 @@
 #include "FasmParserVisitor.h"
 #include "antlr4-runtime.h"
 
+#include <limits>
+#include <stdexcept>
+#include <string>
+
 /// This code parses FASM and produces a lightweight binary format that
 /// is fast and simple to unpack based on the tag/length/value (TLV)
 /// format.
@@ -167,6 +171,17 @@ int count_without(std::string::iterator start,
         return count;
 }
 
+/// Skips the base ('h, 'b, 'd or 'o) at the start of a Verilog number and
+/// any spaces or tabs after it, which the lexer allows, e.g. 64'h 2a.
+std::string::iterator skip_base(std::string::iterator it,
+                                std::string::iterator end) {
+        it += 2;
+        while (it != end && (*it == ' ' || *it == '\t')) {
+                it++;
+        }
+        return it;
+}
+
 /// Calculates the number of leading pad bits are needed
 /// so that the rightmost bit will be the LSB of a Num.
 /// e.g. This would be 31 for 33'b0.
@@ -196,6 +211,28 @@ struct ParseException {
         size_t position;      ///< Position in that line.
         std::string message;  ///< A descriptive message.
 };
+
+/// Decode an INT token as the 32-bit number that Num stores, raising a
+/// ParseException rather than letting std::stoul throw or truncating the
+/// value.
+static uint32_t parse_uint32(antlr4::tree::TerminalNode* node,
+                             const char* what) {
+        const std::string text = node->getText();
+        try {
+                size_t end;
+                unsigned long long value = std::stoull(text, &end, 10);
+                if (end == text.size() &&
+                    value <= std::numeric_limits<uint32_t>::max()) {
+                        return value;
+                }
+        } catch (const std::exception&) {
+        }
+        throw ParseException{
+            .line = node->getSymbol()->getLine(),
+            .position = node->getSymbol()->getCharPositionInLine(),
+            .message = std::string("Could not decode ") + what + " '" + text +
+                       "' (it must fit in 32 bits)."};
+}
 
 /// Helper macro to convert a rule context into a string
 /// For use inside FasmParserBaseVisitor
@@ -265,10 +302,10 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
         virtual Any visitFeatureAddress(
             FasmParser::FeatureAddressContext* context) override {
                 std::ostringstream data;
-                data << Num(std::stoul(context->INT(0)->getText()));
+                data << Num(parse_uint32(context->INT(0), "address"));
 
                 if (context->INT(1)) {
-                        data << Num(std::stoul(context->INT(1)->getText()));
+                        data << Num(parse_uint32(context->INT(1), "address"));
                 }
                 return withHeader(TAG(':', address), data.str());
         }
@@ -283,7 +320,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                         if (context->INT()) {
                                 data << Num(
                                     TAG('\'', width),
-                                    std::stoi(context->INT()->getText()));
+                                    parse_uint32(context->INT(), "bit width"));
                         }
                         data << visit(context->verilogDigits())
                                     .as<std::string>();
@@ -315,7 +352,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->HEXADECIMAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'h
+                it = skip_base(it, value.end());
 
                 /// Build up Nums 4 bits at a time, skipping '_'.
                 int bits = lead_bits(count_without(it, value.end(), '_') * 4);
@@ -343,7 +380,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->BINARY_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'b
+                it = skip_base(it, value.end());
 
                 /// Build up Nums a bit at a time, skipping '_'.
                 int bits = lead_bits(count_without(it, value.end(), '_'));
@@ -371,7 +408,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 long long unsigned integer = 0;
                 std::string value = context->DECIMAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'd
+                it = skip_base(it, value.end());
 
                 /// Build up a Num, skipping '_'.
                 while (it != value.end()) {
@@ -396,8 +433,15 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                         it++;
                 }
 
+                /// Num holds 32 bits, but a decimal value can take up to
+                /// 64. Like hex, octal and binary values, write it as
+                /// 32-bit words, most significant first, so the upper half
+                /// isn't dropped. Values that fit in 32 bits stay one word.
                 std::ostringstream data;
-                data << Num(integer);
+                if (integer >> Num::kWidth) {
+                        data << Num(integer >> Num::kWidth);
+                }
+                data << Num(integer & std::numeric_limits<uint32_t>::max());
                 return withHeader(TAG('d', decimal), data.str());
         }
 
@@ -408,7 +452,7 @@ class FasmParserBaseVisitor : public FasmParserVisitor {
                 std::ostringstream data;
                 std::string value = context->OCTAL_VALUE()->getText();
                 auto it = value.begin();
-                it += 2;  /// skip 'b
+                it = skip_base(it, value.end());
 
                 /// Build up a Num 3 bits at a time.
                 /// Note that since the word size is not evenly divisible by 3,
@@ -517,6 +561,12 @@ void from_string(const char* in,
         } catch (ParseException e) {
                 // Parse failure will throw this exception.
                 err(e.line, e.position, e.message.c_str());
+        } catch (const std::range_error&) {
+                // ANTLRInputStream converts the input to UTF-32.
+                err(0, 0, "Input is not valid UTF-8.");
+        } catch (const std::exception& e) {
+                // Report anything else rather than aborting the process.
+                err(0, 0, e.what());
         }
 }
 
@@ -539,6 +589,13 @@ void from_file(const char* path,
                 } catch (ParseException e) {
                         // Parse failure will throw this exception.
                         err(e.line, e.position, e.message.c_str());
+                } catch (const std::range_error&) {
+                        // ANTLRInputStream converts the input to UTF-32.
+                        err(0, 0, "Input is not valid UTF-8.");
+                } catch (const std::exception& e) {
+                        // Report anything else rather than aborting the
+                        // process.
+                        err(0, 0, e.what());
                 }
         } else {
                 err(0, 0, "Couldn't open file");
